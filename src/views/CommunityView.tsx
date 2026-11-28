@@ -27,6 +27,7 @@ import { AppState } from '../types';
 export interface CommunityViewProps {
   user: any;
   profile: any;
+  userProfile?: any;
   setAppState: (state: any) => void;
   openProductCard?: (productId: string) => void;
   publicRoutines?: any[];
@@ -80,13 +81,29 @@ function formatTimeAgo(dateString?: string): string {
 export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
   profile,
+  userProfile,
   setAppState,
   openProductCard
 }) => {
+  const isAuthorized = Boolean(
+    (userProfile && (userProfile.type === 1 || userProfile.type === '1' || Number(userProfile.type) === 1)) ||
+    (profile && (profile.type === 1 || profile.type === '1' || Number(profile.type) === 1))
+  );
+
+  useEffect(() => {
+    if (!isAuthorized) {
+      setAppState(user ? AppState.DASHBOARD : AppState.LANDING);
+    }
+  }, [isAuthorized, user, setAppState]);
+
   // Posts state
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+
+  if (!isAuthorized) {
+    return null;
+  }
 
   // New Post Form State
   const [isComposerFocused, setIsComposerFocused] = useState(false);

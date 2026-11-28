@@ -133,6 +133,13 @@ export default function App() {
   const [isWeb, setIsWeb] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 640);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<any>(null);
+  const [isProfileLoaded, setIsProfileLoaded] = useState(false);
+
+  const isCommunityAllowed = Boolean(
+    (userProfile && (userProfile.type === 1 || userProfile.type === '1' || Number(userProfile.type) === 1)) ||
+    (profile && (profile.type === 1 || profile.type === '1' || Number(profile.type) === 1))
+  );
   const [appState, setAppState] = useState<AppState>(() => {
     if (typeof window !== 'undefined') {
       const path = window.location.pathname;
@@ -164,7 +171,7 @@ export default function App() {
       case AppState.AUTH: screenName = 'Auth'; break;
       case AppState.ONBOARDING_DETAILS: screenName = 'Onboarding'; break;
       case AppState.DASHBOARD: screenName = 'Dashboard'; break;
-      case AppState.RANK: screenName = 'Products'; break;
+      case AppState.RANK: screenName = 'All Products'; break;
       case AppState.TRACKER: screenName = 'Tracker'; break;
       case AppState.SOCIAL: screenName = 'Social'; break;
       case AppState.PROFILE: screenName = 'Profile'; break;
@@ -196,6 +203,9 @@ export default function App() {
   }, []);
 
   const navigateTo = useCallback((newState: AppState, path?: string) => {
+    if (newState === AppState.COMMUNITY && !isCommunityAllowed) {
+      return;
+    }
     setAppState(newState);
     if (typeof window !== 'undefined') {
       let urlPath = '/';
@@ -219,7 +229,7 @@ export default function App() {
       if (path) urlPath = path;
       window.history.pushState(null, '', urlPath);
     }
-  }, []);
+  }, [isCommunityAllowed]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -241,7 +251,11 @@ export default function App() {
         } else if (path.startsWith('/comparison')) {
           setAppState(AppState.COMPARISON);
         } else if (path.startsWith('/community')) {
-          setAppState(AppState.COMMUNITY);
+          if (isCommunityAllowed) {
+            setAppState(AppState.COMMUNITY);
+          } else {
+            setAppState(user ? AppState.DASHBOARD : AppState.LANDING);
+          }
         } else if (path.startsWith('/brands')) {
           setAppState(AppState.BRANDS);
         } else if (path.startsWith('/dashboard') || path.startsWith('/auth/callback')) {
@@ -267,7 +281,7 @@ export default function App() {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [user]);
+  }, [user, isCommunityAllowed]);
 
   const [landingGuide, setLandingGuide] = useState<any>(SKINCARE_GUIDES[0]);
 
@@ -317,7 +331,6 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
   const { openProductCard } = useProductCard();
-  const [userProfile, setUserProfile] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [skinType, setSkinType] = useState('normal');
   const [concern, setConcern] = useState('Other');
@@ -330,10 +343,12 @@ export default function App() {
   const [selectedProductForPage, setSelectedProductForPage] = useState<any | null>(null);
   const [selectedProductForDetail, setSelectedProductForDetail] = useState<any | null>(null);
   const [selectedCommunityRoutine, setSelectedCommunityRoutine] = useState<any | null>(null);
+  const [selectedRoutineProductCardId, setSelectedRoutineProductCardId] = useState<string | null>(null);
   const [isModalTikTokActive, setIsModalTikTokActive] = useState(false);
   const handleOpenCommunityRoutine = (rt: any) => {
     setIsModalTikTokActive(false);
     setSelectedCommunityRoutine(rt);
+    setSelectedRoutineProductCardId(null);
   };
   const [selectedProductForUPP, setSelectedProductForUPP] = useState<any | null>(null);
   const [uppCategories, setUppCategories] = useState<string[]>([]);
@@ -2466,7 +2481,10 @@ export default function App() {
           }
         } catch (e) {
         } finally {
-          if (mounted) setLoading(false);
+          if (mounted) {
+            setLoading(false);
+            setIsProfileLoaded(true);
+          }
         }
       }, 0);
       } else if (event === 'SIGNED_OUT' || !currentUser) {
@@ -2475,6 +2493,7 @@ export default function App() {
             setProfile(null);
             setUserProfile(null);
             setLoading(false);
+            setIsProfileLoaded(true);
         }
       }
     });
@@ -2495,11 +2514,19 @@ export default function App() {
       // If we are on auth but logged in, move directly to dashboard
       if (appState === AppState.AUTH) {
         setAppState(AppState.DASHBOARD);
+      } else if (appState === AppState.COMMUNITY && isProfileLoaded && !isCommunityAllowed) {
+        setAppState(AppState.DASHBOARD);
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/community')) {
+          window.history.replaceState(null, '', '/dashboard');
+        }
       }
     } else {
       // If logged out on any screen and on dashboard (Home), redirect to landing
-      if (appState === AppState.DASHBOARD) {
+      if (appState === AppState.DASHBOARD || (appState === AppState.COMMUNITY && isProfileLoaded && !isCommunityAllowed)) {
         setAppState(AppState.LANDING);
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/community')) {
+          window.history.replaceState(null, '', '/');
+        }
         return;
       }
       // If logged out, allow landing, entry points, products, tracker, and social page
@@ -2521,7 +2548,7 @@ export default function App() {
         setAppState(AppState.LANDING);
       }
     }
-  }, [user, profile, appState, loading, isWeb]);
+  }, [user, profile, userProfile, isCommunityAllowed, isProfileLoaded, appState, loading, isWeb]);
 
   useEffect(() => {
     if (appState === AppState.PROGRESS) {
@@ -2906,6 +2933,7 @@ export default function App() {
           .maybeSingle();
         if (!profileError && isMounted) {
           setUserProfile(profileData || null);
+          setIsProfileLoaded(true);
         }
 
         // Tracker
@@ -3584,7 +3612,7 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
-  const renderMyRoutinesSection = (hideHeaderActions: boolean = false) => (
+  const renderMyRoutinesSection = (hideHeaderActions: boolean = false, hideInspo: boolean = false) => (
     <div className="space-y-3">
       {!hideHeaderActions && (
         <div className="flex items-center justify-between pb-2">
@@ -3677,7 +3705,7 @@ export default function App() {
                       {rt.time || 'AM'}
                     </span>
                     <div className="min-w-0 flex items-center gap-2 flex-wrap">
-                      <h4 className="font-sans font-semibold text-[#171717] uppercase text-xs md:text-sm tracking-tight truncate">
+                      <h4 className="font-sans font-semibold text-[#171717] uppercase text-xs md:text-sm tracking-tight">
                         {rt.routine_name || 'Routine'}
                       </h4>
                       {rt.days && rt.days.length > 0 && (
@@ -3825,97 +3853,98 @@ export default function App() {
         )}
       </div>
 
-      {/* Inspo Section below My Routines */}
-      <div className="mt-12 pt-8 border-t border-black/10 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-black uppercase tracking-tight text-black">
-              Inspo — Community Routines
-            </h3>
-            <p className="text-xs text-black/50 font-medium">
-              Explore the latest routines shared by others like you.
-            </p>
+      {!hideInspo && (
+        <div className="mt-12 pt-8 border-t border-black/10 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-black uppercase tracking-tight text-black">
+                Inspo — Community Routines
+              </h3>
+              <p className="text-xs text-black/50 font-medium">
+                Explore the latest routines shared by others like you.
+              </p>
+            </div>
           </div>
-        </div>
 
-        {publicRoutines.length === 0 ? (
-          <div className="p-6 bg-white border border-black/10 rounded-2xl text-center text-xs text-black/50 font-medium uppercase tracking-wider">
-            No public routines shared yet. Create and set a routine to public to feature it here!
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {[...publicRoutines]
-              .sort((a, b) => new Date(b.created_at || b.updated_at || 0).getTime() - new Date(a.created_at || a.updated_at || 0).getTime())
-              .slice(0, 3)
-              .map(rt => (
-                <div 
-                  key={rt.id} 
-                  onClick={() => handleOpenCommunityRoutine(rt)}
-                  className="clean-card bg-white border border-black/10 p-4 rounded-2xl space-y-3 flex flex-col justify-between cursor-pointer hover:border-black/30 transition-all"
-                  title="Click to view routine details"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="px-2 py-0.5 rounded bg-black/5 text-[10px] font-black uppercase tracking-wider text-venus-accent">
-                        {rt.time || 'AM'} Routine
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); setShareRoutine(rt); setIsSharingOpen(true); }}
-                          className="p-1.5 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer"
-                          title="Share routine"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); handleVoteRoutine(rt.id); }}
-                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/5 hover:bg-black/10 text-black text-[11px] font-black transition-colors cursor-pointer"
-                          title="Upvote routine"
-                        >
-                          <Heart className="w-3.5 h-3.5 text-venus-accent fill-venus-accent/20" />
-                          <span>{rt.votes_count || 0}</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-black uppercase tracking-tight text-black">
-                        {rt.routine_name || 'Community Routine'}
-                      </h4>
-                      <div className="text-[11px] font-semibold text-black/50 mt-0.5">
-                        By @{rt.username || 'Anonymous'}
-                      </div>
-                    </div>
-                    {rt.notes && (
-                      <p className="text-xs text-black/60 font-medium line-clamp-2">
-                        {rt.notes}
-                      </p>
-                    )}
-                    <div className="space-y-1 pt-2">
-                      <div className="text-[10px] font-black uppercase tracking-widest text-black/40">Products ({Array.isArray(rt.products) ? rt.products.length : 0})</div>
-                      <div className="space-y-1">
-                        {Array.isArray(rt.products) && rt.products.slice(0, 1).map((p: any, pIdx: number) => (
-                          <div 
-                            key={pIdx} 
-                            onClick={(e) => { e.stopPropagation(); openProductCard(String(p.id || p.product_id)); }}
-                            className="text-xs font-semibold text-black/80 truncate flex items-center gap-1.5 hover:text-venus-accent transition-colors cursor-pointer"
-                            title="Click to view product"
+          {publicRoutines.length === 0 ? (
+            <div className="p-6 bg-white border border-black/10 rounded-2xl text-center text-xs text-black/50 font-medium uppercase tracking-wider">
+              No public routines shared yet. Create and set a routine to public to feature it here!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[...publicRoutines]
+                .sort((a, b) => new Date(b.created_at || b.updated_at || 0).getTime() - new Date(a.created_at || a.updated_at || 0).getTime())
+                .slice(0, 3)
+                .map(rt => (
+                  <div 
+                    key={rt.id} 
+                    onClick={() => handleOpenCommunityRoutine(rt)}
+                    className="clean-card bg-white border border-black/10 p-4 rounded-2xl space-y-3 flex flex-col justify-between cursor-pointer hover:border-black/30 transition-all"
+                    title="Click to view routine details"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="px-2 py-0.5 rounded bg-black/5 text-[10px] font-black uppercase tracking-wider text-venus-accent">
+                          {rt.time || 'AM'} Routine
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); setShareRoutine(rt); setIsSharingOpen(true); }}
+                            className="p-1.5 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer"
+                            title="Share routine"
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-venus-accent shrink-0" />
-                            <span className="truncate underline">{p.brand} {p.name}</span>
-                          </div>
-                        ))}
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button 
+                            onClick={(e) => { e.stopPropagation(); handleVoteRoutine(rt.id); }}
+                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/5 hover:bg-black/10 text-black text-[11px] font-black transition-colors cursor-pointer"
+                            title="Upvote routine"
+                          >
+                            <Heart className="w-3.5 h-3.5 text-venus-accent fill-venus-accent/20" />
+                            <span>{rt.votes_count || 0}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-black uppercase tracking-tight text-black">
+                          {rt.routine_name || 'Community Routine'}
+                        </h4>
+                        <div className="text-[11px] font-semibold text-black/50 mt-0.5">
+                          By @{rt.username || 'Anonymous'}
+                        </div>
+                      </div>
+                      {rt.notes && (
+                        <p className="text-xs text-black/60 font-medium line-clamp-2">
+                          {rt.notes}
+                        </p>
+                      )}
+                      <div className="space-y-1 pt-2">
+                        <div className="text-[10px] font-black uppercase tracking-widest text-black/40">Products ({Array.isArray(rt.products) ? rt.products.length : 0})</div>
+                        <div className="space-y-1">
+                          {Array.isArray(rt.products) && rt.products.slice(0, 1).map((p: any, pIdx: number) => (
+                            <div 
+                              key={pIdx} 
+                              onClick={(e) => { e.stopPropagation(); openProductCard(String(p.id || p.product_id)); }}
+                              className="text-xs font-semibold text-black/80 truncate flex items-center gap-1.5 hover:text-venus-accent transition-colors cursor-pointer"
+                              title="Click to view product"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-venus-accent shrink-0" />
+                              <span className="truncate underline">{p.brand} {p.name}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
+                    <div className="pt-3 border-t border-black/5 flex items-center justify-between text-[11px] text-black/50">
+                      <span>{Array.isArray(rt.days) && rt.days.length > 0 ? rt.days.join(', ') : 'Daily'}</span>
+                      <span className="text-venus-accent font-black uppercase text-[10px]">View →</span>
+                    </div>
                   </div>
-                  <div className="pt-3 border-t border-black/5 flex items-center justify-between text-[11px] text-black/50">
-                    <span>{Array.isArray(rt.days) && rt.days.length > 0 ? rt.days.join(', ') : 'Daily'}</span>
-                    <span className="text-venus-accent font-black uppercase text-[10px]">View →</span>
-                  </div>
-                </div>
-              ))}
-          </div>
-        )}
-      </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -3999,7 +4028,7 @@ export default function App() {
             className={`flex items-center gap-4 px-3 py-2.5 rounded-xl transition-colors cursor-pointer select-none outline-none focus:outline-none focus:bg-transparent active:bg-transparent group ${appState === AppState.RANK ? 'text-black font-black' : 'text-black/60 hover:text-black font-semibold'}`}
           >
             <ShoppingBag className={`w-5 h-5 shrink-0 transition-colors ${appState === AppState.RANK ? 'text-venus-accent' : 'text-black/40 group-hover:text-black'}`} />
-            <span className="text-xs uppercase tracking-widest font-black">Products</span>
+            <span className="text-xs uppercase tracking-widest font-black">All Products</span>
           </button>
 
           <button 
@@ -4027,13 +4056,15 @@ export default function App() {
             </button>
           )}
 
-          <button 
-            onClick={() => { resetHeaderSearchState(); setAppState(AppState.COMMUNITY); if (!isDesktop) setIsMobileNavOpen(false); }} 
-            className={`flex items-center gap-4 px-3 py-2.5 rounded-xl transition-colors cursor-pointer select-none outline-none focus:outline-none focus:bg-transparent active:bg-transparent group ${appState === AppState.COMMUNITY ? 'text-black font-black' : 'text-black/60 hover:text-black font-semibold'}`}
-          >
-            <Users className={`w-5 h-5 shrink-0 transition-colors ${appState === AppState.COMMUNITY ? 'text-venus-accent' : 'text-black/40 group-hover:text-black'}`} />
-            <span className="text-xs uppercase tracking-widest font-black">Community</span>
-          </button>
+          {isCommunityAllowed && (
+            <button 
+              onClick={() => { resetHeaderSearchState(); navigateTo(AppState.COMMUNITY, '/community'); if (!isDesktop) setIsMobileNavOpen(false); }} 
+              className={`flex items-center gap-4 px-3 py-2.5 rounded-xl transition-colors cursor-pointer select-none outline-none focus:outline-none focus:bg-transparent active:bg-transparent group ${appState === AppState.COMMUNITY ? 'text-black font-black' : 'text-black/60 hover:text-black font-semibold'}`}
+            >
+              <Users className={`w-5 h-5 shrink-0 transition-colors ${appState === AppState.COMMUNITY ? 'text-venus-accent' : 'text-black/40 group-hover:text-black'}`} />
+              <span className="text-xs uppercase tracking-widest font-black">Community</span>
+            </button>
+          )}
 
           <button 
             onClick={() => { resetHeaderSearchState(); setAppState(AppState.SOCIAL); setIsFollowsOpen(false); setSocialActiveMainTab('articles'); if (!isDesktop) setIsMobileNavOpen(false); }} 
@@ -4124,120 +4155,148 @@ export default function App() {
 
         {/* Community Routine Detail Modal */}
         {selectedCommunityRoutine && (
-          <div className="fixed inset-0 bg-black/60 z-[99999] flex items-center justify-center p-4 backdrop-blur-sm">
-            <div className="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl relative border border-black/10">
+          <div className="fixed inset-0 bg-black/60 z-[99999] flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
+            <div className={`bg-white rounded-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl relative border border-black/15 transition-all duration-300 ${selectedRoutineProductCardId ? 'max-w-4xl lg:max-w-5xl' : 'max-w-lg'}`}>
               <button 
                 onClick={() => setSelectedCommunityRoutine(null)}
-                className="absolute top-5 right-5 p-2 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer"
+                className="absolute top-5 right-5 p-2 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer z-10"
               >
                 ✕
               </button>
 
-              <div className="space-y-2">
-                {selectedCommunityRoutine.url && (
-                  <div className="w-full flex justify-center mb-4">
-                    {selectedCommunityRoutine.url.includes('youtube.com') || selectedCommunityRoutine.url.includes('youtu.be') ? (
-                      <div className="w-full aspect-video rounded-2xl overflow-hidden border border-[#E5E4E0] bg-[#F4F3F0]">
-                        <iframe
-                          src={getYouTubeEmbedUrl(selectedCommunityRoutine.url)}
-                          className="w-full h-full border-0"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                        />
-                      </div>
-                    ) : selectedCommunityRoutine.url.includes('tiktok.com') ? (
-                      <div className="w-full max-w-[240px] aspect-[9/16] rounded-2xl overflow-hidden bg-[#F4F3F0] border border-[#E5E4E0] relative shadow-md">
-                        <TikTokPlayer
-                          videoId=""
-                          videoUrl={selectedCommunityRoutine.url}
-                          title={selectedCommunityRoutine.routine_name}
-                          isActive={isModalTikTokActive}
-                          onPlay={() => setIsModalTikTokActive(true)}
-                          containerClassName="w-full h-full relative overflow-hidden bg-black"
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-full p-4 rounded-xl bg-black/5 text-center">
-                        <a href={selectedCommunityRoutine.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold underline">View Video Link</a>
+              <div className={selectedRoutineProductCardId ? 'grid grid-cols-1 md:grid-cols-2 gap-6 items-start' : 'space-y-6'}>
+                {/* Left Column: Routine Details */}
+                <div className="space-y-6">
+                  <div className="space-y-2">
+                    {selectedCommunityRoutine.url && (
+                      <div className="w-full flex justify-center mb-4">
+                        {selectedCommunityRoutine.url.includes('youtube.com') || selectedCommunityRoutine.url.includes('youtu.be') ? (
+                          <div className="w-full aspect-video rounded-2xl overflow-hidden border border-[#E5E4E0] bg-[#F4F3F0]">
+                            <iframe
+                              src={getYouTubeEmbedUrl(selectedCommunityRoutine.url)}
+                              className="w-full h-full border-0"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                            />
+                          </div>
+                        ) : selectedCommunityRoutine.url.includes('tiktok.com') ? (
+                          <div className="w-full max-w-[240px] aspect-[9/16] rounded-2xl overflow-hidden bg-[#F4F3F0] border border-[#E5E4E0] relative shadow-md">
+                            <TikTokPlayer
+                              videoId=""
+                              videoUrl={selectedCommunityRoutine.url}
+                              title={selectedCommunityRoutine.routine_name}
+                              isActive={isModalTikTokActive}
+                              onPlay={() => setIsModalTikTokActive(true)}
+                              containerClassName="w-full h-full relative overflow-hidden bg-black"
+                            />
+                          </div>
+                        ) : (
+                          <div className="w-full p-4 rounded-xl bg-black/5 text-center">
+                            <a href={selectedCommunityRoutine.url} target="_blank" rel="noopener noreferrer" className="text-xs font-bold underline">View Video Link</a>
+                          </div>
+                        )}
                       </div>
                     )}
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-1 rounded bg-black/5 text-[10px] font-black uppercase tracking-wider text-venus-accent">
+                        {selectedCommunityRoutine.time || 'AM'} Routine
+                      </span>
+                      <span className="text-xs text-black/50 font-semibold">
+                        Posted by @{selectedCommunityRoutine.username || 'Anonymous'}
+                      </span>
+                    </div>
+                    <h3 className="text-xl font-black uppercase tracking-tight text-black">
+                      {selectedCommunityRoutine.routine_name || 'Community Routine'}
+                    </h3>
+                    {selectedCommunityRoutine.notes && (
+                      <p className="text-xs text-black/70 font-medium bg-[#FAF9F6] p-3 rounded-xl border border-black/5">
+                        {selectedCommunityRoutine.notes}
+                      </p>
+                    )}
+                   </div>
+
+                   <div className="space-y-3">
+                     <h4 className="text-xs font-black uppercase tracking-widest text-black/40">
+                       Routine Products ({Array.isArray(selectedCommunityRoutine.products) ? selectedCommunityRoutine.products.length : 0})
+                     </h4>
+                     <div className="space-y-2">
+                       {Array.isArray(selectedCommunityRoutine.products) && selectedCommunityRoutine.products.map((p: any, idx: number) => {
+                         const pId = String(p.id || p.product_id);
+                         const isSelected = selectedRoutineProductCardId === pId;
+                         return (
+                           <div 
+                             key={idx}
+                             onClick={() => setSelectedRoutineProductCardId(pId)}
+                             className={`p-3 border rounded-2xl flex items-center justify-between transition-all cursor-pointer group ${
+                               isSelected ? 'bg-black text-white border-black shadow-md' : 'bg-[#FAF9F6] border-black/5 hover:border-black/25 text-black'
+                             }`}
+                             title="Click to view product side extension"
+                           >
+                             <div className="flex items-center gap-3">
+                               {p.photo_url ? (
+                                 <img src={p.photo_url} alt={p.name} className="w-10 h-10 object-cover rounded-xl bg-white border border-black/5 shrink-0" />
+                               ) : (
+                                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xs font-black shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-black/5 text-black'}`}>
+                                   {p.brand?.[0] || 'P'}
+                                 </div>
+                               )}
+                               <div className="min-w-0">
+                                 <div className={`text-[10px] font-black uppercase tracking-wider ${isSelected ? 'text-white/70' : 'text-black/40'}`}>{p.brand}</div>
+                                 <div className={`text-xs font-bold truncate ${isSelected ? 'text-white' : 'text-black group-hover:text-venus-accent'}`}>{p.name}</div>
+                                 <div className={`text-[10px] font-medium ${isSelected ? 'text-white/60' : 'text-black/50'}`}>{p.cat2 || p.type || 'Product'}</div>
+                               </div>
+                             </div>
+                             <span className={`text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-lg ${isSelected ? 'bg-white text-black' : 'bg-black/5 text-black/60'}`}>
+                               {isSelected ? 'Viewing' : 'View →'}
+                             </span>
+                           </div>
+                         );
+                       })}
+                     </div>
+                   </div>
+
+                  <div className="pt-4 border-t border-black/10 flex items-center justify-between text-xs text-black/60 font-semibold flex-wrap gap-2">
+                    <span>Schedule: {Array.isArray(selectedCommunityRoutine.days) && selectedCommunityRoutine.days.length > 0 ? selectedCommunityRoutine.days.join(', ') : 'Daily'}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {(!user || selectedCommunityRoutine.user_id !== user?.id) && (
+                        <button
+                          onClick={() => handleSaveSharedRoutineToMyAccount(selectedCommunityRoutine)}
+                          className="px-3.5 py-2 rounded-xl bg-black text-white hover:bg-venus-accent font-black text-xs uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Save to My Routines</span>
+                        </button>
+                      )}
+                      <button 
+                        onClick={() => { setShareRoutine(selectedCommunityRoutine); setIsSharingOpen(true); }}
+                        className="px-4 py-2 rounded-xl bg-black/5 hover:bg-black/10 text-black font-black text-xs uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                      <button 
+                        onClick={() => setSelectedCommunityRoutine(null)}
+                        className="px-5 py-2 rounded-xl bg-black/10 hover:bg-black/20 text-black font-black text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Product Card Extension */}
+                {selectedRoutineProductCardId && (
+                  <div className="bg-[#FAF9F6] border border-black/10 rounded-3xl p-5 space-y-4 relative">
+                    <button
+                      onClick={() => setSelectedRoutineProductCardId(null)}
+                      className="absolute top-4 right-4 p-1.5 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer text-xs font-bold z-10"
+                      title="Close product extension"
+                    >
+                      ✕
+                    </button>
+                    <ProductCardContent productId={selectedRoutineProductCardId} onClose={() => setSelectedRoutineProductCardId(null)} />
                   </div>
                 )}
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 rounded bg-black/5 text-[10px] font-black uppercase tracking-wider text-venus-accent">
-                    {selectedCommunityRoutine.time || 'AM'} Routine
-                  </span>
-                  <span className="text-xs text-black/50 font-semibold">
-                    Posted by @{selectedCommunityRoutine.username || 'Anonymous'}
-                  </span>
-                </div>
-                <h3 className="text-xl font-black uppercase tracking-tight text-black">
-                  {selectedCommunityRoutine.routine_name || 'Community Routine'}
-                </h3>
-                {selectedCommunityRoutine.notes && (
-                  <p className="text-xs text-black/70 font-medium bg-[#FAF9F6] p-3 rounded-xl border border-black/5">
-                    {selectedCommunityRoutine.notes}
-                  </p>
-                )}
-               </div>
-
-               <div className="space-y-3">
-                 <h4 className="text-xs font-black uppercase tracking-widest text-black/40">
-                   Routine Products ({Array.isArray(selectedCommunityRoutine.products) ? selectedCommunityRoutine.products.length : 0})
-                 </h4>
-                 <div className="space-y-2">
-                   {Array.isArray(selectedCommunityRoutine.products) && selectedCommunityRoutine.products.map((p: any, idx: number) => (
-                     <div 
-                       key={idx}
-                       onClick={() => openProductCard(String(p.id || p.product_id))}
-                       className="p-3 bg-[#FAF9F6] border border-black/5 rounded-2xl flex items-center justify-between hover:border-black/25 transition-all cursor-pointer group"
-                       title="Click to view product details"
-                     >
-                       <div className="flex items-center gap-3">
-                         {p.photo_url ? (
-                           <img src={p.photo_url} alt={p.name} className="w-10 h-10 object-cover rounded-xl bg-white border border-black/5" />
-                         ) : (
-                           <div className="w-10 h-10 rounded-xl bg-black/5 flex items-center justify-center text-xs font-black">
-                             {p.brand?.[0] || 'P'}
-                           </div>
-                         )}
-                         <div>
-                           <div className="text-[10px] font-black uppercase tracking-wider text-black/40">{p.brand}</div>
-                           <div className="text-xs font-bold text-black group-hover:text-venus-accent transition-colors">{p.name}</div>
-                           <div className="text-[10px] text-black/50 font-medium">{p.cat2 || p.type || 'Product'}</div>
-                         </div>
-                       </div>
-                     </div>
-                   ))}
-                 </div>
-               </div>
-
-              <div className="pt-4 border-t border-black/10 flex items-center justify-between text-xs text-black/60 font-semibold flex-wrap gap-2">
-                <span>Schedule: {Array.isArray(selectedCommunityRoutine.days) && selectedCommunityRoutine.days.length > 0 ? selectedCommunityRoutine.days.join(', ') : 'Daily'}</span>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {(!user || selectedCommunityRoutine.user_id !== user?.id) && (
-                    <button
-                      onClick={() => handleSaveSharedRoutineToMyAccount(selectedCommunityRoutine)}
-                      className="px-3.5 py-2 rounded-xl bg-black text-white hover:bg-venus-accent font-black text-xs uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Save to My Routines</span>
-                    </button>
-                  )}
-                  <button 
-                    onClick={() => { setShareRoutine(selectedCommunityRoutine); setIsSharingOpen(true); }}
-                    className="px-4 py-2 rounded-xl bg-black/5 hover:bg-black/10 text-black font-black text-xs uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Share</span>
-                  </button>
-                  <button 
-                    onClick={() => setSelectedCommunityRoutine(null)}
-                    className="px-5 py-2 rounded-xl bg-black/10 hover:bg-black/20 text-black font-black text-xs uppercase tracking-wider transition-colors cursor-pointer"
-                  >
-                    Close
-                  </button>
-                </div>
               </div>
             </div>
           </div>
@@ -4298,7 +4357,7 @@ export default function App() {
                 onClick={() => { resetHeaderSearchState(); setAppState(AppState.RANK); }}
                 className={`text-xs font-semibold uppercase tracking-[0.14em] cursor-pointer transition-colors whitespace-nowrap ${appState === AppState.RANK ? 'text-[#171717] underline underline-offset-8 decoration-2 decoration-[#171717]' : 'text-[#73716C] hover:text-[#171717]'}`}
               >
-                Products
+                All Products
               </button>
               <button 
                 onClick={() => { resetHeaderSearchState(); setAppState(AppState.SOCIAL); setSocialActiveMainTab('articles'); setIsFollowsOpen(false); }}
@@ -4461,8 +4520,8 @@ export default function App() {
       
       <main className={
         appState === AppState.LANDING 
-          ? 'p-0 m-0 w-full min-h-screen lg:pl-64' 
-          : `pt-4 md:pt-6 ${appState === AppState.ONBOARDING_DETAILS ? 'pb-4 h-[calc(100dvh-5rem)] md:h-auto bg-transparent' : 'pb-24'} px-4 md:px-6 mx-auto ${(appState === AppState.TRACKER || appState === AppState.SOCIAL) ? 'max-w-none' : (appState === AppState.RANK ? 'max-w-6xl' : 'max-w-4xl')} lg:pl-64`
+          ? 'p-0 m-0 w-full min-h-screen lg:ml-64' 
+          : `pt-4 md:pt-6 ${appState === AppState.ONBOARDING_DETAILS ? 'pb-4 h-[calc(100dvh-5rem)] md:h-auto bg-transparent' : 'pb-24'} px-6 md:px-10 lg:px-12 mx-auto ${(appState === AppState.TRACKER || appState === AppState.SOCIAL || appState === AppState.ROUTINES) ? 'max-w-none' : (appState === AppState.RANK ? 'max-w-6xl' : 'max-w-4xl')} lg:ml-64`
       }>
         {successMessage && (
           <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-2xl mb-4 text-xs font-bold flex items-center justify-between shadow-sm">
@@ -4584,15 +4643,23 @@ export default function App() {
           )}
 
           {appState === AppState.COMMUNITY && (
-            <CommunityView
-              user={user}
-              profile={profile}
-              setAppState={setAppState}
-              openProductCard={openProductCard}
-              publicRoutines={publicRoutines}
-              onVoteRoutine={handleVoteRoutine}
-              onShareRoutine={(rt) => { setShareRoutine(rt); setIsSharingOpen(true); }}
-            />
+            isCommunityAllowed ? (
+              <CommunityView
+                user={user}
+                profile={profile}
+                userProfile={userProfile}
+                setAppState={setAppState}
+                openProductCard={openProductCard}
+                publicRoutines={publicRoutines}
+                onVoteRoutine={handleVoteRoutine}
+                onShareRoutine={(rt) => { setShareRoutine(rt); setIsSharingOpen(true); }}
+              />
+            ) : !isProfileLoaded ? (
+              <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
+                <Loader2 className="w-8 h-8 animate-spin text-black/40" />
+                <span className="text-xs uppercase font-bold tracking-widest text-black/40">Checking access...</span>
+              </div>
+            ) : null
           )}
 
           {appState === AppState.PRODUCT_PAGE && selectedProductForPage && (
@@ -5202,7 +5269,7 @@ export default function App() {
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -15 }}
-              className="space-y-8 max-w-4xl mx-auto w-full pb-16"
+              className="space-y-8 w-full max-w-none pb-16"
             >
               <div className="border-b border-black/5 pb-4 md:pb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
@@ -5322,7 +5389,109 @@ export default function App() {
                 </div>
               )}
 
-              {renderMyRoutinesSection(true)}
+              {/* Mobile/Tablet View (< 1024px): Single column stacked layout */}
+              <div className="block lg:hidden space-y-6">
+                {renderMyRoutinesSection(true, false)}
+              </div>
+
+              {/* Desktop View (>= 1024px): Two-column dashboard layout */}
+              <div className="hidden lg:flex lg:gap-8 items-start w-full">
+                <div className="flex-1 min-w-0 space-y-4">
+                  {renderMyRoutinesSection(true, true)}
+                </div>
+                <div className="w-[420px] lg:w-[440px] shrink-0 space-y-4">
+                  <div className="bg-[#FAF9F6] border border-black/10 rounded-3xl p-5 md:p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-base font-black uppercase tracking-tight text-black">
+                          Inspo — Community Routines
+                        </h3>
+                        <p className="text-xs text-black/50 font-medium">
+                          Explore the latest routines shared by others like you.
+                        </p>
+                      </div>
+                    </div>
+
+                    {publicRoutines.length === 0 ? (
+                      <div className="p-6 bg-white border border-black/10 rounded-2xl text-center text-xs text-black/50 font-medium uppercase tracking-wider">
+                        No public routines shared yet. Create and set a routine to public to feature it here!
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3">
+                        {[...publicRoutines]
+                          .sort((a, b) => new Date(b.created_at || b.updated_at || 0).getTime() - new Date(a.created_at || a.updated_at || 0).getTime())
+                          .slice(0, 4)
+                          .map(rt => (
+                            <div 
+                              key={rt.id} 
+                              onClick={() => handleOpenCommunityRoutine(rt)}
+                              className="clean-card bg-white border border-black/10 p-3.5 rounded-2xl space-y-2.5 flex flex-col justify-between cursor-pointer hover:border-black/30 transition-all shadow-xs"
+                              title="Click to view routine details"
+                            >
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="px-2 py-0.5 rounded bg-black/5 text-[9px] font-black uppercase tracking-wider text-venus-accent">
+                                    {rt.time || 'AM'}
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button 
+                                      onClick={(e) => { e.stopPropagation(); setShareRoutine(rt); setIsSharingOpen(true); }}
+                                      className="p-1 rounded-full bg-black/5 hover:bg-black/10 text-black transition-colors cursor-pointer"
+                                      title="Share routine"
+                                    >
+                                      <Share2 className="w-3 h-3" />
+                                    </button>
+                                    <button 
+                                      onClick={(e) => { e.stopPropagation(); handleVoteRoutine(rt.id); }}
+                                      className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/5 hover:bg-black/10 text-black text-[10px] font-black transition-colors cursor-pointer"
+                                      title="Upvote routine"
+                                    >
+                                      <Heart className="w-3 h-3 text-venus-accent fill-venus-accent/20" />
+                                      <span>{rt.votes_count || 0}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                                <div>
+                                  <h4 className="text-xs font-black uppercase tracking-tight text-black">
+                                    {rt.routine_name || 'Community Routine'}
+                                  </h4>
+                                  <div className="text-[10px] font-semibold text-black/50 mt-0.5 truncate">
+                                    By @{rt.username || 'Anonymous'}
+                                  </div>
+                                </div>
+                                {rt.notes && (
+                                  <p className="text-[11px] text-black/60 font-medium line-clamp-2">
+                                    {rt.notes}
+                                  </p>
+                                )}
+                                <div className="space-y-1 pt-1">
+                                  <div className="text-[9px] font-black uppercase tracking-widest text-black/40">Products ({Array.isArray(rt.products) ? rt.products.length : 0})</div>
+                                  <div className="space-y-1">
+                                    {Array.isArray(rt.products) && rt.products.slice(0, 1).map((p: any, pIdx: number) => (
+                                      <div 
+                                        key={pIdx} 
+                                        onClick={(e) => { e.stopPropagation(); openProductCard(String(p.id || p.product_id)); }}
+                                        className="text-[11px] font-semibold text-black/80 truncate flex items-center gap-1.5 hover:text-venus-accent transition-colors cursor-pointer"
+                                        title="Click to view product"
+                                      >
+                                        <span className="w-1.5 h-1.5 rounded-full bg-venus-accent shrink-0" />
+                                        <span className="truncate underline">{p.brand} {p.name}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="pt-2 border-t border-black/5 flex items-center justify-between text-[10px] text-black/50">
+                                <span>{Array.isArray(rt.days) && rt.days.length > 0 ? rt.days.join(', ') : 'Daily'}</span>
+                                <span className="text-venus-accent font-black uppercase">View →</span>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </motion.div>
           )}
 
@@ -6488,7 +6657,7 @@ export default function App() {
       )}
 
       {/* Bottom Nav Hint */}
-      {(appState === AppState.ROUTINES || appState === AppState.PROFILE || appState === AppState.DASHBOARD || appState === AppState.RANK || appState === AppState.TRACKER || appState === AppState.SOCIAL || appState === AppState.BRANDS || appState === AppState.COMMUNITY) && (
+      {(appState === AppState.ROUTINES || appState === AppState.PROFILE || appState === AppState.DASHBOARD || appState === AppState.RANK || appState === AppState.TRACKER || appState === AppState.SOCIAL || appState === AppState.BRANDS || (appState === AppState.COMMUNITY && isCommunityAllowed)) && (
         <div className="fixed bottom-6 left-0 right-0 lg:left-64 flex justify-center z-40 pointer-events-none px-4">
           <div className="pointer-events-auto bg-white/90 backdrop-blur-md border border-[#E5E4E0] shadow-sm rounded-full px-6 py-2.5 flex items-center gap-6 md:gap-8">
             {user && (
@@ -6507,7 +6676,7 @@ export default function App() {
             <button 
               onClick={() => setAppState(AppState.RANK)}
               className={`p-1.5 transition-colors cursor-pointer relative ${appState === AppState.RANK ? 'text-[#171717]' : 'text-[#73716C] hover:text-[#171717]'}`}
-              title="Products"
+              title="All Products"
             >
               <ShoppingBag className="w-5 h-5 stroke-[1.5]" />
               {appState === AppState.RANK && (
@@ -6539,16 +6708,18 @@ export default function App() {
               )}
             </button>
 
-            <button 
-              onClick={() => setAppState(AppState.COMMUNITY)}
-              className={`p-1.5 transition-colors cursor-pointer relative ${appState === AppState.COMMUNITY ? 'text-[#171717]' : 'text-[#73716C] hover:text-[#171717]'}`}
-              title="Community"
-            >
-              <Users className="w-5 h-5 stroke-[1.5]" />
-              {appState === AppState.COMMUNITY && (
-                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 bg-[#171717] rounded-full" />
-              )}
-            </button>
+            {isCommunityAllowed && (
+              <button 
+                onClick={() => navigateTo(AppState.COMMUNITY, '/community')}
+                className={`p-1.5 transition-colors cursor-pointer relative ${appState === AppState.COMMUNITY ? 'text-[#171717]' : 'text-[#73716C] hover:text-[#171717]'}`}
+                title="Community"
+              >
+                <Users className="w-5 h-5 stroke-[1.5]" />
+                {appState === AppState.COMMUNITY && (
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 bg-[#171717] rounded-full" />
+                )}
+              </button>
+            )}
 
             <button 
               onClick={() => { setAppState(AppState.SOCIAL); setIsFollowsOpen(false); }}
