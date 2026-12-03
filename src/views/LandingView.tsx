@@ -77,7 +77,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           .from('articles')
           .select('*')
           .order('created_at', { ascending: false })
-          .limit(3);
+          .limit(4);
         if (!error && data && data.length > 0) {
           const mappedArticles = data.map((art: any, idx: number) => ({
             ...art,
@@ -271,14 +271,13 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </div>
 
           {/* Main Landing Sections */}
-          <div className="max-w-6xl mx-auto px-4 md:px-6 py-8 md:py-12 space-y-12 md:space-y-16 w-full">
+          <div className="w-full max-w-[1500px] mx-auto px-6 md:px-8 lg:px-12 py-8 md:py-12 space-y-12 md:space-y-16">
             {/* SECTION 1: THE EDIT (FIRST 3 ARTICLES) */}
             <section className="space-y-6 w-full">
               <div className="flex items-center justify-between pb-3 border-b border-black/10">
                 <div className="flex items-baseline gap-3">
                   <h2 
                     className="text-xl md:text-2xl font-black uppercase tracking-tight text-black cursor-pointer hover:text-venus-accent transition-colors" 
-                    style={{ fontFamily: '"fuzzy-bubbles", sans-serif' }}
                     onClick={() => {
                       resetHeaderSearchState();
                       setAppState(AppState.SOCIAL);
@@ -306,8 +305,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6 w-full">
-                {landingArticles.slice(0, 3).map((article, idx) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
+                {landingArticles.slice(0, 4).map((article, idx) => {
                   const validCollages = Array.isArray(article.collage_cards)
                     ? article.collage_cards.filter((c: any) => c && typeof c.image_url === 'string' && c.image_url.trim() !== '')
                     : [];
@@ -368,8 +367,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <div className="flex items-center justify-between pb-3 border-b border-black/10">
                 <div className="flex items-baseline gap-3">
                   <h2 
-                    className="text-xl md:text-2xl font-black uppercase tracking-tight text-black" 
-                    style={{ fontFamily: '"fuzzy-bubbles", sans-serif' }}
+                    className="text-xl md:text-2xl font-black uppercase tracking-tight text-black"
                   >
                     Community Routines
                   </h2>
@@ -382,10 +380,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   No public routines shared yet. Create and set a routine to public to feature it here!
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 w-full">
                   {[...publicRoutines]
                     .sort((a, b) => new Date(b.created_at || b.updated_at || 0).getTime() - new Date(a.created_at || a.updated_at || 0).getTime())
-                    .slice(0, 3)
+                    .slice(0, 4)
                     .map(rt => (
                       <div 
                         key={rt.id} 
@@ -462,7 +460,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <div className="flex items-baseline gap-3">
                   <h2 
                     className="text-xl md:text-2xl font-black uppercase tracking-tight text-black cursor-pointer hover:text-venus-accent transition-colors" 
-                    style={{ fontFamily: '"fuzzy-bubbles", sans-serif' }}
                     onClick={() => {
                       resetHeaderSearchState();
                       setAppState(AppState.RANK);
@@ -582,7 +579,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               )}
 
               {/* Exactly ONE row of products (4 products on desktop, 2x2 on mobile) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-4 gap-3 md:gap-4 w-full">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6 w-full">
                 {(() => {
                   const baseList = products && products.length > 0 ? products : INVENTORY;
                   const filtered = baseList.filter(p => {

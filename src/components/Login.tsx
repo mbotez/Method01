@@ -50,13 +50,14 @@ export const Login: React.FC<LoginProps> = ({ onSuccess, onError, isSignUp, setI
           throw new Error('Username is already taken');
         }
 
-        // Pass chosen username in options.data.username so the database trigger handles creation and username assignment
+        // Pass chosen username and type 'C' in options.data so the database handler/trigger assigns type C
         const { error } = await supabase.auth.signUp({ 
           email, 
           password,
           options: {
             data: {
-              username: trimmedUsername
+              username: trimmedUsername,
+              type: 'C'
             }
           }
         });

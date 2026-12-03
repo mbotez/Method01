@@ -841,7 +841,7 @@ export const ProductCardContent = ({
         const isAuthed = !!session?.user?.id;
         setIsAuthenticated(isAuthed);
 
-        const targetUserId = session?.user?.id || '00000000-0000-0000-0000-000000000000';
+        const pUserId = isAuthed ? session.user.id : null;
 
         const numericId = Number(productId);
         const isValidNumeric = !isNaN(numericId) && numericId > 0;
@@ -914,19 +914,106 @@ export const ProductCardContent = ({
             })()
           : Promise.resolve({ data: [] });
 
-        // Always invoke database engine calculation via RPC for both auth and unauth users
-        const rpcPromise = (async () => {
+        const hasLocalQuiz = Boolean(typeof window !== 'undefined' && (localStorage.getItem('localUnauthQuizAnswers') || localStorage.getItem('pendingQuestionnaireAnswers')));
+        let unauthQuiz = null;
+        if (hasLocalQuiz) {
           try {
-            return await supabase
-              .rpc('evaluate_product_compatibility', {
-                p_user_id: targetUserId,
-                p_product_id: effectiveProductId
-              })
-              .abortSignal(signal);
-          } catch (err: any) {
-            return { data: { error: err?.message || 'RPC Error' }, error: err };
+            const rawQuiz = localStorage.getItem('localUnauthQuizAnswers') || localStorage.getItem('pendingQuestionnaireAnswers');
+            if (rawQuiz) {
+              unauthQuiz = JSON.parse(rawQuiz);
+            }
+          } catch (e) {
+            console.error('[ProductCard] Failed to parse local quiz answers:', e);
           }
-        })();
+        }
+
+        // Text-to-integer mapping for new_product_reaction
+        const reactionMap: Record<string, number> = {
+          'Very good, no problems': 0,
+          'Sometimes sensitive': 1,
+          'Often get redness, bumps, or burning': 2,
+          'Almost everything irritates my skin': 3
+        };
+        const reactionText = unauthQuiz?.reaction || unauthQuiz?.new_product_reaction;
+        const newProductReactionInt = typeof reactionText === 'number'
+          ? reactionText
+          : (reactionMap[reactionText] !== undefined ? reactionMap[reactionText] : (unauthQuiz?.new_product_reaction != null ? Number(unauthQuiz.new_product_reaction) : null));
+
+        // Barrier risk / status mapping
+        const symptomsScore = Array.isArray(unauthQuiz?.sensitivity) ? unauthQuiz.sensitivity.length : 0;
+        const reactionScore = newProductReactionInt !== null ? newProductReactionInt : 0;
+        const barrierRiskInt = (typeof unauthQuiz?.barrier_status === 'number')
+          ? unauthQuiz.barrier_status
+          : (typeof unauthQuiz?.barrier_risk === 'number')
+          ? unauthQuiz.barrier_risk
+          : (symptomsScore + reactionScore > 0 ? symptomsScore + reactionScore : (unauthQuiz?.feel ? 2 : null));
+
+        // Breakout type as string[]
+        const rawBreakout = unauthQuiz?.breakoutType || unauthQuiz?.breakout_type;
+        const breakoutTypeArr = Array.isArray(rawBreakout)
+          ? rawBreakout.map(String)
+          : (rawBreakout != null ? [String(rawBreakout)] : []);
+
+        // Scan acne type as string[]
+        const rawScanAcne = unauthQuiz?.scan_breakout_type || unauthQuiz?.blemish_assessment;
+        const scanAcneArr = Array.isArray(rawScanAcne)
+          ? rawScanAcne.map(String)
+          : (rawScanAcne != null ? [String(rawScanAcne)] : []);
+
+        // Past problems as array
+        const pastProblemsVal = unauthQuiz?.pastProblems || unauthQuiz?.past_problems || unauthQuiz?.mainConcern;
+        const pastProblemsJson = pastProblemsVal != null ? (typeof pastProblemsVal === 'string' ? [pastProblemsVal] : pastProblemsVal) : null;
+
+        // Pregnant as boolean
+        const pregnantVal = unauthQuiz?.pregnant;
+        const pregnantBool = pregnantVal === true || String(pregnantVal).toLowerCase() === 'yes' || String(pregnantVal).toLowerCase() === 'true';
+
+        const rpcPayload = {
+          p_user_id: pUserId,
+          p_product_id: effectiveProductId,
+          p_past_problems: pastProblemsJson,
+          p_breakout_type: breakoutTypeArr,
+          p_scan_acne_type: scanAcneArr,
+          p_barrier_risk: barrierRiskInt,
+          p_new_product_reaction: newProductReactionInt,
+          p_pregnant: pregnantBool
+        };
+
+        if (!isAuthed && !hasLocalQuiz) {
+          console.log('[ProductCard] Unauth user opened product card. Skin quiz not completed in current session. Skipping compatibility calculation and showing Skin Quiz prompt.', {
+            effectiveProductId,
+            pUserId,
+            hasLocalQuiz
+          });
+        } else {
+          console.log('[ProductCard] Exact RPC request payload being sent to evaluate_product_compatibility:', rpcPayload, {
+            isAuthed,
+            hasLocalQuiz,
+            unauthQuiz
+          });
+        }
+
+        // Always invoke database engine calculation via RPC for auth users or guests who completed quiz
+        const rpcPromise = (!isAuthed && !hasLocalQuiz)
+          ? Promise.resolve({ data: { compatibility: { scoreDisplay: 'Skin Quiz', compatibilityScore: null } }, error: null })
+          : (async () => {
+              try {
+                const res = await supabase
+                  .rpc('evaluate_product_compatibility', rpcPayload)
+                  .abortSignal(signal);
+                console.log('[ProductCard] Exact RPC response received:', {
+                  data: res.data,
+                  error: res.error,
+                  status: res.status,
+                  statusText: res.statusText,
+                  rpcPayload
+                });
+                return res;
+              } catch (err: any) {
+                console.error('[ProductCard] RPC call caught error object:', err, { rpcPayload });
+                return { data: { error: err?.message || 'RPC Error' }, error: err };
+              }
+            })();
 
         const [rpcResult, culpritsResult, productTableResult, scoreTableResult, prodIngResult] = await Promise.all([
           rpcPromise,
@@ -937,7 +1024,7 @@ export const ProductCardContent = ({
         ]);
         console.log('[ProductCard] Evaluation debug:', {
           effectiveProductId,
-          targetUserId,
+          pUserId,
           rpcResult,
           productTableResult,
           scoreTableResult,
@@ -974,7 +1061,10 @@ export const ProductCardContent = ({
 
         setProductIngredientsList(prodIngResult?.data || []);
         if (error) {
-          console.error('[ProductCard] RPC Error encountered:', error, { effectiveProductId, targetUserId });
+          if (!isAuthed) {
+            console.log('[ProductCard] Unauth user opened product card. RPC Error encountered when score cannot be calculated:', error, { effectiveProductId, pUserId });
+          }
+          console.error('[ProductCard] RPC Error encountered:', error, { effectiveProductId, pUserId });
           // If the RPC failed but direct product row exists, gracefully display the product
           if (tableProd) {
             const formulaBenefits = computeProductKeyBenefits(tableProd, null);
@@ -1015,7 +1105,10 @@ export const ProductCardContent = ({
 
         if (data) {
           if (data.error) {
-            console.warn('[ProductCard] RPC returned data.error:', data.error, { effectiveProductId, targetUserId, data });
+            if (!isAuthed) {
+              console.log('[ProductCard] Unauth user opened product card. RPC returned data.error when score cannot be calculated:', data.error, { effectiveProductId, pUserId, data });
+            }
+            console.warn('[ProductCard] RPC returned data.error:', data.error, { effectiveProductId, pUserId, data });
             // Attempt to gracefully load product info from products table directly so UI isn't blocked
             const directProductRes = isValidNumeric ? await (async () => {
               try {
@@ -1066,6 +1159,9 @@ export const ProductCardContent = ({
               setRpcErrorObj(data);
             }
           } else {
+            if (!isAuthed && (!data.compatibility || data.compatibility.compatibilityScore == null)) {
+              console.log('[ProductCard] Unauth user opened product card - score cannot be calculated (compatibility score null):', data);
+            }
             console.log('[ProductCard] RPC success data received:', data);
             const finalCat2 = fetchedCat2 || data?.scores?.cat2 || data?.product?.cat2 || '';
             const finalCat3 = fetchedCat3 ?? data?.scores?.cat3 ?? data?.product?.cat3 ?? null;
@@ -1242,6 +1338,9 @@ export const ProductCardContent = ({
         }
       } catch (error: any) {
         if (error?.name === 'AbortError' || signal.aborted) return;
+        if (!isAuthenticated) {
+          console.log('[ProductCard] Unauth user opened product card. Catch error encountered when score cannot be calculated:', error, { productId });
+        }
         if (trackerItem) {
           setProduct({
             id: productId,
@@ -1352,35 +1451,44 @@ export const ProductCardContent = ({
       </button>
       
       {/* Unauthenticated banner prompt - fits neatly on top with clear spacing so it is not obstructed by the close button */}
-      {!isAuthenticated && (
-        <div className="pb-4 border-b border-gray-100 text-center space-y-2.5 mb-2 pt-1 px-4 sm:px-6">
-          <p className="text-sm font-bold text-black leading-snug max-w-[270px] mx-auto">
-            Take skin quiz or log in to find out if these products fit your skin
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              window.dispatchEvent(new CustomEvent('open-quiz-or-login'));
-            }}
-            className="w-full bg-black text-white py-3 rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-black/80 hover:scale-[1.01] active:scale-[0.99] transition-all cursor-pointer shadow-xs"
-          >
-            Take skin quiz
-          </button>
-          <div className="text-center pt-0.5">
+      {!isAuthenticated && (() => {
+        const hasLocalQuiz = Boolean(typeof window !== 'undefined' && localStorage.getItem('localUnauthQuizAnswers'));
+        return (
+          <div className="pb-4 border-b border-gray-100 text-center space-y-2.5 mb-2 pt-1 px-4 sm:px-6">
+            <p className="text-sm font-bold text-black leading-snug max-w-[270px] mx-auto">
+              {hasLocalQuiz ? 'Log In or Sign Up to add this product to your routine' : 'Take skin quiz or log in to find out if these products fit your skin'}
+            </p>
             <button
               type="button"
               onClick={() => {
                 onClose();
-                window.dispatchEvent(new CustomEvent('open-login-modal'));
+                if (hasLocalQuiz) {
+                  window.dispatchEvent(new CustomEvent('open-login-modal'));
+                } else {
+                  window.dispatchEvent(new CustomEvent('open-quiz-or-login'));
+                }
               }}
-              className="text-xs font-bold text-black underline hover:text-venus-accent cursor-pointer bg-transparent border-none p-0 inline-block"
+              className="w-full bg-black text-white py-3 rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-black/80 hover:scale-[1.01] active:scale-[0.99] transition-all cursor-pointer shadow-xs"
             >
-              Log in
+              {hasLocalQuiz ? 'Log In or Sign Up' : 'Take skin quiz'}
             </button>
+            {!hasLocalQuiz && (
+              <div className="text-center pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    window.dispatchEvent(new CustomEvent('open-login-modal'));
+                  }}
+                  className="text-xs font-bold text-black underline hover:text-venus-accent cursor-pointer bg-transparent border-none p-0 inline-block"
+                >
+                  Log in
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Product Header (Image left, Brand/Name/Type right) with right padding to clear the close button */}
       {(() => {
@@ -1421,6 +1529,48 @@ export const ProductCardContent = ({
           {product.description}
         </p>
       )}
+
+      {/* Formula Compatibility Analysis */}
+      {!isCat3_11 && (isAuthenticated || comp) && (() => {
+        const hasLocalQuiz = Boolean(typeof window !== 'undefined' && localStorage.getItem('localUnauthQuizAnswers'));
+        const showSkinQuizMessage = !isAuthenticated && !hasLocalQuiz;
+        const compScoreConfig = getScoreColorConfig(comp?.compatibilityScore);
+        return (
+          <div className={`border rounded-xl p-3 space-y-2 transition-all mt-2 ${comp?.compatibilityScore != null ? `${compScoreConfig.cardBorder} ${compScoreConfig.cardBg}` : 'bg-black/[0.03] border-black/10'}`}>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-black/60">Compatibility Score</span>
+              {showSkinQuizMessage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    window.dispatchEvent(new CustomEvent('open-quiz-or-login'));
+                  }}
+                  className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide bg-purple-600 text-white hover:bg-purple-700 transition-colors cursor-pointer shadow-xs"
+                >
+                  Skin Quiz
+                </button>
+              ) : (
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide border transition-colors ${
+                  comp?.compatibilityScore != null ? compScoreConfig.pillClasses : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                }`}>
+                  {comp?.scoreDisplay || (comp?.compatibilityScore !== undefined && comp?.compatibilityScore !== null ? `${comp.compatibilityScore} / 100` : 'Score could not be calculated')}
+                </span>
+              )}
+            </div>
+
+            {comp?.conflicts && comp.conflicts.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {comp.conflicts.map((conflict: string, idx: number) => (
+                  <span key={idx} className="bg-red-50 text-red-900 border border-red-200/60 rounded-md px-1.5 py-0.5 text-[9px] font-bold flex items-center gap-1">
+                    <Shield className="w-2.5 h-2.5 text-red-600" /> {conflict}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Community Average Score (Across all users) */}
       <div className="bg-purple-50/80 border border-purple-100 rounded-xl p-2.5 space-y-1.5 mt-2">
@@ -1781,32 +1931,7 @@ export const ProductCardContent = ({
         </div>
       )}
 
-      {/* Formula Compatibility Analysis (When authenticated) */}
-      {!isCat3_11 && isAuthenticated && comp && (() => {
-        const compScoreConfig = getScoreColorConfig(comp.compatibilityScore);
-        return (
-          <div className={`border rounded-xl p-3 space-y-2 transition-all ${comp.compatibilityScore != null ? `${compScoreConfig.cardBorder} ${compScoreConfig.cardBg}` : 'bg-black/[0.03] border-black/10'}`}>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-wider text-black/60">Compatibility Score</span>
-              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide border transition-colors ${
-                comp.compatibilityScore != null ? compScoreConfig.pillClasses : 'bg-neutral-100 text-neutral-600 border-neutral-200'
-              }`}>
-                {comp.scoreDisplay || (comp.compatibilityScore !== undefined && comp.compatibilityScore !== null ? `${comp.compatibilityScore} / 100` : 'Score could not be calculated')}
-              </span>
-            </div>
 
-            {comp.conflicts && comp.conflicts.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {comp.conflicts.map((conflict: string, idx: number) => (
-                  <span key={idx} className="bg-red-50 text-red-900 border border-red-200/60 rounded-md px-1.5 py-0.5 text-[9px] font-bold flex items-center gap-1">
-                    <Shield className="w-2.5 h-2.5 text-red-600" /> {conflict}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })()}
 
       {/* Ingredients */}
       {productIngredientsList.length > 0 && (

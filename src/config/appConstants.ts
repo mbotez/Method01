@@ -113,6 +113,20 @@ export const DEFAULT_LANDING_ARTICLES = [
     ],
     created_at: new Date(Date.now() - 86400000 * 8).toISOString(),
     article_link: '#'
+  },
+  {
+    id: 'spf-daily-defense',
+    title: 'The Science of Broad-Spectrum Photoprotection',
+    category: 'Protection',
+    readTime: '6 min read',
+    article_content: 'Understanding UVA1/UVA2 filters, PA ratings, photostability, and how daily mineral and chemical sunscreens protect against photoaging and DNA photodamage.',
+    image_url: '/assets/g4.jpg',
+    collage_cards: [
+      { image_url: '/assets/g4.jpg', caption: 'UV protection' },
+      { image_url: '/assets/g5.jpg', caption: 'Photostability' }
+    ],
+    created_at: new Date(Date.now() - 86400000 * 12).toISOString(),
+    article_link: '#'
   }
 ];
 

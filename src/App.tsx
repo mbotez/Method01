@@ -75,6 +75,7 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
+import { AdvisorModal } from './components/AdvisorModal';
 import { LandingView } from './views/LandingView';
 import { FeatureUnavailableModal } from './components/FeatureUnavailableModal';
 import { checkPhotoRecognitionLimit, recordPhotoScanUsage } from './utils/photoRecognitionLimit';
@@ -133,12 +134,39 @@ export default function App() {
   const [isWeb, setIsWeb] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 640);
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
-  const [userProfile, setUserProfile] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<any>(() => {
+    if (typeof window !== 'undefined') {
+      const unauthAnswers = localStorage.getItem('localUnauthQuizAnswers');
+      if (unauthAnswers) {
+        try {
+          const parsed = JSON.parse(unauthAnswers);
+          const feelMap: Record<string, string> = {
+            'tight and dry': 'dry',
+            'shiny and oily': 'oily',
+            'oily in t-zone, dry elsewhere': 'combination',
+            'well-balanced': 'normal'
+          };
+          return {
+            skin_type: feelMap[parsed.feel] || parsed.skin_type || 'combination',
+            ...parsed
+          };
+        } catch {}
+      }
+    }
+    return null;
+  });
+  const [isAdvisorModalOpen, setIsAdvisorModalOpen] = useState(false);
   const [isProfileLoaded, setIsProfileLoaded] = useState(false);
 
   const isCommunityAllowed = Boolean(
     (userProfile && (userProfile.type === 1 || userProfile.type === '1' || Number(userProfile.type) === 1)) ||
     (profile && (profile.type === 1 || profile.type === '1' || Number(profile.type) === 1))
+  );
+
+  const isTypeOne = Boolean(
+    (userProfile && (userProfile.type === 1 || userProfile.type === '1' || Number(userProfile.type) === 1)) ||
+    (profile && (profile.type === 1 || profile.type === '1' || Number(profile.type) === 1)) ||
+    (user && (user.type === 1 || user.type === '1' || Number(user.type) === 1))
   );
   const [appState, setAppState] = useState<AppState>(() => {
     if (typeof window !== 'undefined') {
@@ -2445,6 +2473,11 @@ export default function App() {
             console.warn('Could not fetch user row from public.users after retries:', fetchError);
           }
 
+          // Ensure type 'C' is set on users table
+          await supabase
+            .from('users')
+            .upsert({ id: currentUser.id, type: 'C' }, { onConflict: 'id' });
+
           // Fallback: call generateUniqueUsername() ONLY if the row exists but username is null or empty, using UPDATE (never insert)
           if (data && (!data.username || data.username.trim() === '')) {
             const generated = await generateUniqueUsername(supabase);
@@ -3247,9 +3280,20 @@ export default function App() {
         }
     } else {
         localStorage.setItem('pendingQuestionnaireAnswers', JSON.stringify(answers));
+        localStorage.setItem('localUnauthQuizAnswers', JSON.stringify(answers));
         setPendingQuestionnaireAnswers(answers);
-        setIsSignUp(true);
-        setAppState(AppState.AUTH);
+        const feelMap: Record<string, string> = {
+          'tight and dry': 'dry',
+          'shiny and oily': 'oily',
+          'oily in t-zone, dry elsewhere': 'combination',
+          'well-balanced': 'normal'
+        };
+        const localProf = {
+          skin_type: feelMap[answers.feel] || answers.skin_type || 'combination',
+          ...answers
+        };
+        setUserProfile(localProf);
+        setAppState(AppState.RANK);
     }
   };
 
@@ -4094,8 +4138,24 @@ export default function App() {
         </div>
       </div>
 
-      {/* Bottom: User Info, Log Out & Privacy Policy */}
+      {/* Bottom: Skin Quiz, Apply as Advisor, User Info, Log Out & Privacy Policy */}
       <div className="pt-4 border-t border-black/10 mt-6 flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => { resetHeaderSearchState(); setAppState(AppState.ONBOARDING_DETAILS); if (!isDesktop) setIsMobileNavOpen(false); }}
+            className="px-3 py-2.5 rounded-xl bg-black/5 hover:bg-black/10 text-black font-black text-[10px] uppercase tracking-wider transition-colors cursor-pointer text-center"
+          >
+            Skin Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => { setIsAdvisorModalOpen(true); if (!isDesktop) setIsMobileNavOpen(false); }}
+            className="px-3 py-2.5 rounded-xl bg-black/5 hover:bg-black/10 text-black font-black text-[10px] uppercase tracking-wider transition-colors cursor-pointer text-center"
+          >
+            Apply as Advisor
+          </button>
+        </div>
         {user && (
           <>
             <div className="flex items-center gap-3 px-2 py-1 text-xs text-black/60">
@@ -4143,6 +4203,7 @@ export default function App() {
   return (
     <>
       <ProductCard />
+      <AdvisorModal isOpen={isAdvisorModalOpen} onClose={() => setIsAdvisorModalOpen(false)} />
       <div className="min-h-screen font-sans text-venus-warm relative overflow-x-hidden bg-[#FFFFFF]">
         <GlowingBackground appState={appState} />
         {/* Product Detail Modal */}
@@ -4521,7 +4582,7 @@ export default function App() {
       <main className={
         appState === AppState.LANDING 
           ? 'p-0 m-0 w-full min-h-screen lg:ml-64' 
-          : `pt-4 md:pt-6 ${appState === AppState.ONBOARDING_DETAILS ? 'pb-4 h-[calc(100dvh-5rem)] md:h-auto bg-transparent' : 'pb-24'} px-6 md:px-10 lg:px-12 mx-auto ${(appState === AppState.TRACKER || appState === AppState.SOCIAL || appState === AppState.ROUTINES) ? 'max-w-none' : (appState === AppState.RANK ? 'max-w-6xl' : 'max-w-4xl')} lg:ml-64`
+          : `pt-4 md:pt-6 ${appState === AppState.ONBOARDING_DETAILS ? 'pb-4 h-[calc(100dvh-5rem)] md:h-auto bg-transparent' : 'pb-24'} px-6 md:px-10 lg:px-12 ${(appState === AppState.TRACKER || appState === AppState.SOCIAL || appState === AppState.ROUTINES || appState === AppState.DASHBOARD || appState === AppState.RANK) ? 'max-w-none' : 'max-w-4xl mx-auto'} lg:ml-64`
       }>
         {successMessage && (
           <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-2xl mb-4 text-xs font-bold flex items-center justify-between shadow-sm">
@@ -5038,7 +5099,13 @@ export default function App() {
                       { key: 'Soothe sensitive skin', title: 'Sensitivity', img: 'https://stbperzlmmslrkdpqawt.supabase.co/storage/v1/object/public/web_art/sensitive.jpg' },
                       { key: 'Barrier repair', title: 'Barrier repair', img: 'https://stbperzlmmslrkdpqawt.supabase.co/storage/v1/object/public/web_art/barrier.jpg' },
                       { key: 'Anti-aging', title: 'Anti-aging', img: 'https://stbperzlmmslrkdpqawt.supabase.co/storage/v1/object/public/web_art/age.jpg' },
-                    ].map((cat, idx) => (
+                    ]
+                    .filter(cat => {
+                      if (isTypeOne) return true;
+                      const excluded = ['Glass skin essentials', 'Soothe sensitive skin', 'Barrier repair', 'Anti-aging'];
+                      return !excluded.includes(cat.key);
+                    })
+                    .map((cat, idx) => (
                       <motion.div
                         key={idx}
                         whileHover={{ y: -2, scale: 1.03 }}
@@ -5522,7 +5589,7 @@ export default function App() {
               {/* Products column */}
               <div className="space-y-4 w-full">
                 <div className="flex flex-col items-center gap-3 border-b-2 border-black pb-3 w-full text-center">
-                  <h2 className="text-xl md:text-2xl font-black uppercase tracking-tight text-black text-center w-full" style={{ fontFamily: '"fuzzy-bubbles", sans-serif' }}>
+                  <h2 className="text-xl md:text-2xl font-black uppercase tracking-tight text-black text-center w-full">
                     Browse Products
                   </h2>
                   
@@ -5929,7 +5996,7 @@ export default function App() {
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-black pb-4 px-4 gap-4">
                   <div>
-                    <h2 className="text-lg md:text-xl text-black uppercase tracking-tight" style={{ fontFamily: '"fuzzy-bubbles", sans-serif' }}>Tracker</h2>
+                    <h2 className="text-lg md:text-xl text-black uppercase tracking-tight">Tracker</h2>
                     <p className="text-venus-accent font-black text-[8px] md:text-[10px] uppercase tracking-widest mt-1">Keep track of your products and set alerts.</p>
                   </div>
 
